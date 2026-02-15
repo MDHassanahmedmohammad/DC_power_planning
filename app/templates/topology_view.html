@@ -1,0 +1,58 @@
+<!-- app/templates/topology_view.html -->
+{% extends "base.html" %}
+
+{% block content %}
+<div class="mb-6">
+    <h2 class="text-2xl font-bold">Topology: {{ topology_name }}</h2>
+    <p class="text-gray-600">Hierarchical electrical distribution view</p>
+</div>
+
+<div class="bg-white rounded-lg shadow p-6">
+    <div id="tree-container" class="overflow-auto" style="min-height: 500px;">
+        <div class="text-center text-gray-500 py-12">
+            Loading topology...
+        </div>
+    </div>
+</div>
+
+<script>
+fetch(`/api/topologies/{{ topology_id }}/tree`)
+    .then(r => r.json())
+    .then(data => {
+        renderTree(data, document.getElementById('tree-container'));
+    });
+
+function renderTree(node, container, level = 0) {
+    const indent = level * 24;
+    const statusColor = getStatusColor(node.type);
+    
+    const div = document.createElement('div');
+    div.className = 'mb-1';
+    div.innerHTML = `
+        <div class="flex items-center py-1 hover:bg-gray-50 rounded" style="padding-left: ${indent}px">
+            <span class="w-3 h-3 rounded-full mr-2" style="background-color: ${statusColor}"></span>
+            <span class="font-medium">${node.name}</span>
+            <span class="ml-2 text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded">${node.type}</span>
+            <span class="ml-2 text-xs text-gray-400">${node.voltage}V</span>
+        </div>
+    `;
+    container.appendChild(div);
+    
+    if (node.children && node.children.length > 0) {
+        node.children.forEach(child => renderTree(child, container, level + 1));
+    }
+}
+
+function getStatusColor(type) {
+    const colors = {
+        'utility': '#ef4444',
+        'ups': '#f97316',
+        'switchgear': '#eab308',
+        'pdu': '#22c55e',
+        'rpp': '#3b82f6',
+        'rack': '#8b5cf6'
+    };
+    return colors[type] || '#6b7280';
+}
+</script>
+{% endblock %}

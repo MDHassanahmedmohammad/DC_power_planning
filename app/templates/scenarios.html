@@ -1,0 +1,68 @@
+<!-- app/templates/scenarios.html -->
+{% extends "base.html" %}
+
+{% block content %}
+<div class="mb-6">
+    <h2 class="text-2xl font-bold">Scenario Manager</h2>
+    <p class="text-gray-600">Create and manage simulation scenarios</p>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    {% for sc in scenarios %}
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex justify-between items-start mb-4">
+            <div>
+                <h3 class="font-bold text-lg">{{ sc.name }}</h3>
+                <p class="text-gray-600 text-sm">{{ sc.description }}</p>
+            </div>
+            <span class="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">{{ sc.growth_profile.mode }}</span>
+        </div>
+        
+        <div class="space-y-2 text-sm mb-4">
+            {% if sc.growth_profile.mode == 'uniform' %}
+            <div class="flex justify-between">
+                <span class="text-gray-600">Growth:</span>
+                <span class="font-medium">{{ sc.growth_profile.uniform_growth_percent }}%</span>
+            </div>
+            {% else %}
+            <div class="flex justify-between">
+                <span class="text-gray-600">Per-rack targets:</span>
+                <span class="font-medium">{{ sc.growth_profile.per_rack_target_kw | length }} racks</span>
+            </div>
+            {% endif %}
+            
+            {% if sc.failed_ups_modules %}
+            <div class="flex justify-between text-orange-600">
+                <span>UPS Failures:</span>
+                <span class="font-medium">{{ sc.failed_ups_modules | length }} modules</span>
+            </div>
+            {% endif %}
+        </div>
+        
+        <button hx-post="/api/simulate/sample_dc_001?scenario_id={{ sc.id }}" 
+                hx-target="#scenario-result-{{ sc.id }}"
+                class="w-full bg-blue-600 text-white py-2 rounded hover:bg-blue-700 transition">
+            Run Simulation
+        </button>
+        
+        <div id="scenario-result-{{ sc.id }}" class="mt-4 hidden"></div>
+    </div>
+    {% endfor %}
+    
+    <!-- Add New Scenario Card -->
+    <div class="bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 p-6 flex flex-col items-center justify-center text-gray-500">
+        <div class="text-4xl mb-2">+</div>
+        <div class="font-medium">Create New Scenario</div>
+        <div class="text-sm">(API endpoint: POST /api/scenarios)</div>
+    </div>
+</div>
+
+<script>
+document.body.addEventListener('htmx:afterSwap', function(evt) {
+    // Show result containers when they get content
+    if (evt.detail.target.id.startsWith('scenario-result-')) {
+        evt.detail.target.classList.remove('hidden');
+    }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,231 @@
+<!-- app/templates/dashboard.html -->
+{% extends "base.html" %}
+
+{% block content %}
+<div class="mb-6">
+    <h2 class="text-2xl font-bold mb-2">Dashboard: {{ topology_name }}</h2>
+    <p class="text-gray-600">Real-time electrical capacity analysis</p>
+</div>
+
+<!-- Quick Actions -->
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+    <button hx-post="/api/simulate/{{ topology_id }}" 
+            hx-target="#results-panel"
+            class="bg-blue-600 text-white p-4 rounded-lg hover:bg-blue-700 transition text-left">
+        <div class="font-bold">Run Baseline</div>
+        <div class="text-sm opacity-75">Current state analysis</div>
+    </button>
+    
+    <button hx-post="/api/simulate/{{ topology_id }}?scenario_id=growth_50pct" 
+            hx-target="#results-panel"
+            class="bg-purple-600 text-white p-4 rounded-lg hover:bg-purple-700 transition text-left">
+        <div class="font-bold">50% Growth</div>
+        <div class="text-sm opacity-75">Uniform expansion</div>
+    </button>
+    
+    <button hx-post="/api/simulate/{{ topology_id }}?scenario_id=ups_a_failure" 
+            hx-target="#results-panel"
+            class="bg-orange-600 text-white p-4 rounded-lg hover:bg-orange-700 transition text-left">
+        <div class="font-bold">UPS Failure</div>
+        <div class="text-sm opacity-75">Degraded mode test</div>
+    </button>
+    
+    <button hx-post="/api/simulate/{{ topology_id }}/all-degraded" 
+            hx-target="#results-panel"
+            class="bg-red-600 text-white p-4 rounded-lg hover:bg-red-700 transition text-left">
+        <div class="font-bold">All Failures</div>
+        <div class="text-sm opacity-75">Full redundancy test</div>
+    </button>
+</div>
+
+<!-- Results Panel -->
+<div id="results-panel" class="bg-white rounded-lg shadow p-6">
+    <div class="text-center text-gray-500 py-12">
+        <p class="text-lg">Click a button above to run simulation</p>
+        <p class="text-sm mt-2">Results will appear here</p>
+    </div>
+</div>
+
+<!-- Template for HTMX to use -->
+<script>
+document.body.addEventListener('htmx:afterSwap', function(evt) {
+    if (evt.detail.target.id === 'results-panel') {
+        const data = JSON.parse(evt.detail.xhr.response);
+        renderResults(data.result);
+    }
+});
+
+function renderResults(result) {
+    const summary = result.summary;
+    const elements = result.elements;
+    const violations = result.violations;
+    const warnings = result.warnings;
+    
+    // Status color
+    let statusClass = 'status-normal';
+    let statusText = 'NORMAL';
+    if (summary.critical_violations > 0) {
+        statusClass = 'status-critical';
+        statusText = 'CRITICAL';
+    } else if (summary.warnings_count > 0) {
+        statusClass = 'status-warning';
+        statusText = 'WARNING';
+    }
+    
+    // Build HTML
+    let html = `
+        <div class="mb-6">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold">Simulation Results</h3>
+                <span class="px-4 py-2 rounded font-bold ${statusClass}">${statusText}</span>
+            </div>
+            
+            <!-- Summary Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                <div class="bg-white border rounded p-4">
+                    <div class="text-gray-500 text-sm">Total Elements</div>
+                    <div class="text-2xl font-bold">${summary.total_elements}</div>
+                </div>
+                <div class="bg-white border rounded p-4 ${summary.critical_violations > 0 ? 'border-red-500 bg-red-50' : ''}">
+                    <div class="text-gray-500 text-sm">Critical Issues</div>
+                    <div class="text-2xl font-bold ${summary.critical_violations > 0 ? 'text-red-600' : ''}">${summary.critical_violations}</div>
+                </div>
+                <div class="bg-white border rounded p-4 ${summary.warnings_count > 0 ? 'border-yellow-500 bg-yellow-50' : ''}">
+                    <div class="text-gray-500 text-sm">Warnings</div>
+                    <div class="text-2xl font-bold ${summary.warnings_count > 0 ? 'text-yellow-600' : ''}">${summary.warnings_count}</div>
+                </div>
+                <div class="bg-white border rounded p-4">
+                    <div class="text-gray-500 text-sm">Overloaded</div>
+                    <div class="text-2xl font-bold ${summary.total_overloaded > 0 ? 'text-red-600' : 'text-green-600'}">${summary.total_overloaded}</div>
+                </div>
+            </div>
+            
+            <!-- Worst Performers -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                <div class="bg-gray-50 rounded p-4">
+                    <h4 class="font-bold mb-2 text-gray-700">Highest Utilization</h4>
+                    ${summary.worst_utilization ? `
+                        <div class="flex justify-between items-center">
+                            <div>
+                                <div class="font-medium">${summary.worst_utilization.name}</div>
+                                <div class="text-sm text-gray-600">${summary.worst_utilization.type}</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-2xl font-bold ${summary.worst_utilization.utilization_percent > 80 ? 'text-red-600' : summary.worst_utilization.utilization_percent > 50 ? 'text-yellow-600' : 'text-green-600'}">
+                                    ${summary.worst_utilization.utilization_percent}%
+                                </div>
+                                <div class="text-xs text-gray-500">${summary.worst_utilization.max_current}A / ${summary.worst_utilization.breaker_rating}A</div>
+                            </div>
+                        </div>
+                    ` : '<div class="text-gray-500">No data</div>'}
+                </div>
+                
+                <div class="bg-gray-50 rounded p-4">
+                    <h4 class="font-bold mb-2 text-gray-700">Worst Phase Imbalance</h4>
+                    ${summary.most_imbalanced ? `
+                        <div class="flex justify-between items-center">
+                            <div>
+                                <div class="font-medium">${summary.most_imbalanced.name}</div>
+                                <div class="text-sm text-gray-600">${summary.most_imbalanced.type}</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-2xl font-bold ${summary.most_imbalanced.imbalance_percent > 50 ? 'text-red-600' : 'text-yellow-600'}">
+                                    ${summary.most_imbalanced.imbalance_percent}%
+                                </div>
+                                <div class="text-xs text-gray-500">A:${summary.most_imbalanced.current_a}A B:${summary.most_imbalanced.current_b}A C:${summary.most_imbalanced.current_c}A</div>
+                            </div>
+                        </div>
+                    ` : '<div class="text-gray-500">No data</div>'}
+                </div>
+            </div>
+    `;
+    
+    // Violations & Warnings
+    if (violations.length > 0) {
+        html += `
+            <div class="mb-6">
+                <h4 class="font-bold text-red-700 mb-2">❌ Critical Violations</h4>
+                <div class="space-y-2">
+                    ${violations.map(v => `
+                        <div class="bg-red-50 border border-red-200 rounded p-3">
+                            <div class="font-medium text-red-800">${v.element_name}</div>
+                            <div class="text-sm text-red-600">${v.message}</div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+    
+    if (warnings.length > 0) {
+        html += `
+            <div class="mb-6">
+                <h4 class="font-bold text-yellow-700 mb-2">⚠️ Warnings (${warnings.length})</h4>
+                <div class="max-h-48 overflow-y-auto space-y-1">
+                    ${warnings.slice(0, 5).map(w => `
+                        <div class="bg-yellow-50 border border-yellow-200 rounded p-2 text-sm">
+                            <span class="font-medium">${w.element_name}:</span> ${w.message}
+                        </div>
+                    `).join('')}
+                    ${warnings.length > 5 ? `<div class="text-center text-sm text-gray-500">... and ${warnings.length - 5} more</div>` : ''}
+                </div>
+            </div>
+        `;
+    }
+    
+    // Elements Table
+    html += `
+        <div>
+            <h4 class="font-bold text-gray-700 mb-2">All Elements (by utilization)</h4>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="bg-gray-100">
+                        <tr>
+                            <th class="text-left p-2">Name</th>
+                            <th class="text-left p-2">Type</th>
+                            <th class="text-right p-2">Current (A/B/C)</th>
+                            <th class="text-right p-2">Utilization</th>
+                            <th class="text-right p-2">Imbalance</th>
+                            <th class="text-right p-2">Headroom</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${elements.slice(0, 10).map(e => `
+                            <tr class="border-b hover:bg-gray-50">
+                                <td class="p-2 font-medium">${e.name}</td>
+                                <td class="p-2 text-gray-600">${e.type}</td>
+                                <td class="p-2 text-right font-mono text-xs">
+                                    ${e.current_a.toFixed(1)} / ${e.current_b.toFixed(1)} / ${e.current_c.toFixed(1)}
+                                </td>
+                                <td class="p-2 text-right">
+                                    <span class="${e.utilization_percent > 80 ? 'utilization-high' : e.utilization_percent > 50 ? 'utilization-medium' : 'utilization-low'}">
+                                        ${e.utilization_percent.toFixed(1)}%
+                                    </span>
+                                </td>
+                                <td class="p-2 text-right">${e.imbalance_percent.toFixed(1)}%</td>
+                                <td class="p-2 text-right">${e.headroom_kw.toFixed(1)} kW</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+                ${elements.length > 10 ? `<div class="text-center text-sm text-gray-500 mt-2">... and ${elements.length - 10} more elements</div>` : ''}
+            </div>
+        </div>
+        
+        <!-- Export Buttons -->
+        <div class="mt-6 flex space-x-3">
+            <button onclick="alert('Export feature: Use API endpoint /api/export/{cache_key}/csv')" 
+                    class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded text-sm">
+                📥 Download CSV
+            </button>
+            <button onclick="alert('Export feature: Use API endpoint /api/export/{cache_key}/json')" 
+                    class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded text-sm">
+                📥 Download JSON
+            </button>
+        </div>
+    `;
+    
+    document.getElementById('results-panel').innerHTML = html;
+}
+</script>
+{% endblock %}

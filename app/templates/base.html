@@ -1,0 +1,40 @@
+<!-- app/templates/base.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Electrical Capacity Planner{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <style>
+        .status-critical { @apply bg-red-100 border-red-500 text-red-700; }
+        .status-warning { @apply bg-yellow-100 border-yellow-500 text-yellow-700; }
+        .status-normal { @apply bg-green-100 border-green-500 text-green-700; }
+        .utilization-high { @apply text-red-600 font-bold; }
+        .utilization-medium { @apply text-yellow-600; }
+        .utilization-low { @apply text-green-600; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <nav class="bg-slate-800 text-white p-4">
+        <div class="container mx-auto flex justify-between items-center">
+            <h1 class="text-xl font-bold">⚡ Electrical Capacity Planner</h1>
+            <div class="space-x-4">
+                <a href="/" class="hover:text-blue-300">Dashboard</a>
+                <a href="/topology-view" class="hover:text-blue-300">Topology</a>
+                <a href="/scenarios-view" class="hover:text-blue-300">Scenarios</a>
+                <a href="/docs" class="hover:text-blue-300 text-sm bg-blue-600 px-3 py-1 rounded">API Docs</a>
+            </div>
+        </div>
+    </nav>
+    
+    <main class="container mx-auto p-6">
+        {% block content %}{% endblock %}
+    </main>
+    
+    <footer class="bg-gray-200 p-4 mt-8 text-center text-gray-600 text-sm">
+        Electrical Capacity Planning Framework v1.0 | Research Grade
+    </footer>
+</body>
+</html>
