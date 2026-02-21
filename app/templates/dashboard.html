@@ -9,30 +9,26 @@
 
 <!-- Quick Actions -->
 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-    <button hx-post="/api/simulate/{{ topology_id }}" 
-            hx-target="#results-panel"
-            class="bg-blue-600 text-white p-4 rounded-lg hover:bg-blue-700 transition text-left">
+    <button onclick="runSim('')" 
+            class="bg-blue-600 text-white p-4 rounded-lg hover:bg-blue-700 transition text-left cursor-pointer">
         <div class="font-bold">Run Baseline</div>
         <div class="text-sm opacity-75">Current state analysis</div>
     </button>
     
-    <button hx-post="/api/simulate/{{ topology_id }}?scenario_id=growth_50pct" 
-            hx-target="#results-panel"
-            class="bg-purple-600 text-white p-4 rounded-lg hover:bg-purple-700 transition text-left">
+    <button onclick="runSim('growth_50pct')" 
+            class="bg-purple-600 text-white p-4 rounded-lg hover:bg-purple-700 transition text-left cursor-pointer">
         <div class="font-bold">50% Growth</div>
         <div class="text-sm opacity-75">Uniform expansion</div>
     </button>
     
-    <button hx-post="/api/simulate/{{ topology_id }}?scenario_id=ups_a_failure" 
-            hx-target="#results-panel"
-            class="bg-orange-600 text-white p-4 rounded-lg hover:bg-orange-700 transition text-left">
+    <button onclick="runSim('ups_a_failure')" 
+            class="bg-orange-600 text-white p-4 rounded-lg hover:bg-orange-700 transition text-left cursor-pointer">
         <div class="font-bold">UPS Failure</div>
         <div class="text-sm opacity-75">Degraded mode test</div>
     </button>
     
-    <button hx-post="/api/simulate/{{ topology_id }}/all-degraded" 
-            hx-target="#results-panel"
-            class="bg-red-600 text-white p-4 rounded-lg hover:bg-red-700 transition text-left">
+    <button onclick="runAllDegraded()" 
+            class="bg-red-600 text-white p-4 rounded-lg hover:bg-red-700 transition text-left cursor-pointer">
         <div class="font-bold">All Failures</div>
         <div class="text-sm opacity-75">Full redundancy test</div>
     </button>
@@ -46,14 +42,39 @@
     </div>
 </div>
 
-<!-- Template for HTMX to use -->
 <script>
-document.body.addEventListener('htmx:afterSwap', function(evt) {
-    if (evt.detail.target.id === 'results-panel') {
-        const data = JSON.parse(evt.detail.xhr.response);
-        renderResults(data.result);
+function runSim(scenarioId) {
+    const panel = document.getElementById('results-panel');
+    panel.innerHTML = '<div class="text-center py-12"><p>Running simulation...</p></div>';
+    
+    let url = `/api/simulate/{{ topology_id }}`;
+    if (scenarioId) {
+        url += `?scenario_id=${scenarioId}`;
     }
-});
+    
+    fetch(url, {method: 'POST'})
+        .then(r => r.json())
+        .then(data => {
+            renderResults(data.result);
+        })
+        .catch(err => {
+            panel.innerHTML = `<div class="text-red-600">Error: ${err}</div>`;
+        });
+}
+
+function runAllDegraded() {
+    const panel = document.getElementById('results-panel');
+    panel.innerHTML = '<div class="text-center py-12"><p>Running all degraded scenarios...</p></div>';
+    
+    fetch(`/api/simulate/{{ topology_id }}/all-degraded`, {method: 'POST'})
+        .then(r => r.json())
+        .then(data => {
+            renderAllDegraded(data);
+        })
+        .catch(err => {
+            panel.innerHTML = `<div class="text-red-600">Error: ${err}</div>`;
+        });
+}
 
 function renderResults(result) {
     const summary = result.summary;
@@ -61,18 +82,16 @@ function renderResults(result) {
     const violations = result.violations;
     const warnings = result.warnings;
     
-    // Status color
-    let statusClass = 'status-normal';
+    let statusClass = 'bg-green-100 text-green-800';
     let statusText = 'NORMAL';
     if (summary.critical_violations > 0) {
-        statusClass = 'status-critical';
+        statusClass = 'bg-red-100 text-red-800';
         statusText = 'CRITICAL';
     } else if (summary.warnings_count > 0) {
-        statusClass = 'status-warning';
+        statusClass = 'bg-yellow-100 text-yellow-800';
         statusText = 'WARNING';
     }
     
-    // Build HTML
     let html = `
         <div class="mb-6">
             <div class="flex justify-between items-center mb-4">
@@ -80,7 +99,6 @@ function renderResults(result) {
                 <span class="px-4 py-2 rounded font-bold ${statusClass}">${statusText}</span>
             </div>
             
-            <!-- Summary Cards -->
             <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
                 <div class="bg-white border rounded p-4">
                     <div class="text-gray-500 text-sm">Total Elements</div>
@@ -100,7 +118,6 @@ function renderResults(result) {
                 </div>
             </div>
             
-            <!-- Worst Performers -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div class="bg-gray-50 rounded p-4">
                     <h4 class="font-bold mb-2 text-gray-700">Highest Utilization</h4>
@@ -140,7 +157,6 @@ function renderResults(result) {
             </div>
     `;
     
-    // Violations & Warnings
     if (violations.length > 0) {
         html += `
             <div class="mb-6">
@@ -173,7 +189,6 @@ function renderResults(result) {
         `;
     }
     
-    // Elements Table
     html += `
         <div>
             <h4 class="font-bold text-gray-700 mb-2">All Elements (by utilization)</h4>
@@ -198,7 +213,7 @@ function renderResults(result) {
                                     ${e.current_a.toFixed(1)} / ${e.current_b.toFixed(1)} / ${e.current_c.toFixed(1)}
                                 </td>
                                 <td class="p-2 text-right">
-                                    <span class="${e.utilization_percent > 80 ? 'utilization-high' : e.utilization_percent > 50 ? 'utilization-medium' : 'utilization-low'}">
+                                    <span class="${e.utilization_percent > 80 ? 'text-red-600 font-bold' : e.utilization_percent > 50 ? 'text-yellow-600' : 'text-green-600'}">
                                         ${e.utilization_percent.toFixed(1)}%
                                     </span>
                                 </td>
@@ -211,20 +226,39 @@ function renderResults(result) {
                 ${elements.length > 10 ? `<div class="text-center text-sm text-gray-500 mt-2">... and ${elements.length - 10} more elements</div>` : ''}
             </div>
         </div>
-        
-        <!-- Export Buttons -->
-        <div class="mt-6 flex space-x-3">
-            <button onclick="alert('Export feature: Use API endpoint /api/export/{cache_key}/csv')" 
-                    class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded text-sm">
-                📥 Download CSV
-            </button>
-            <button onclick="alert('Export feature: Use API endpoint /api/export/{cache_key}/json')" 
-                    class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded text-sm">
-                📥 Download JSON
-            </button>
-        </div>
     `;
     
+    document.getElementById('results-panel').innerHTML = html;
+}
+
+function renderAllDegraded(data) {
+    let html = `
+        <div class="mb-6">
+            <h3 class="text-xl font-bold mb-4">All Degraded Mode Scenarios</h3>
+            <div class="space-y-4">
+    `;
+    
+    data.results.forEach(result => {
+        const ups = result.ups_analysis;
+        const canSustain = result.can_sustain_load;
+        
+        html += `
+            <div class="border rounded p-4 ${canSustain ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}">
+                <div class="flex justify-between items-center mb-2">
+                    <h4 class="font-bold">${ups.ups_id}</h4>
+                    <span class="px-2 py-1 rounded text-sm ${canSustain ? 'bg-green-200 text-green-800' : 'bg-red-200 text-red-800'}">
+                        ${canSustain ? '✅ Can Sustain' : '❌ Cannot Sustain'}
+                    </span>
+                </div>
+                <div class="text-sm space-y-1">
+                    <div>Original: ${ups.original_capacity_kw}kW → Degraded: ${ups.degraded_capacity_kw}kW (${ups.capacity_reduction_percent.toFixed(1)}% reduction)</div>
+                    <div>Violations: ${result.simulation_result.violations.length}, Warnings: ${result.simulation_result.warnings.length}</div>
+                </div>
+            </div>
+        `;
+    });
+    
+    html += `</div></div>`;
     document.getElementById('results-panel').innerHTML = html;
 }
 </script>
