@@ -98,12 +98,15 @@ class PowerFlowSolver:
     
     def _check_constraints(self, topology: ElectricalTopology, 
                           scenario: Optional[Scenario]):
-        threshold = scenario.overload_threshold if scenario else 80.0
+        threshold = scenario.overload_threshold if scenario else 100.0  # since constraint_threshold defaults to 1.0 now
         imb_threshold = scenario.imbalance_threshold if scenario else 15.0
         
         for elem in topology.elements.values():
             if not elem.is_active:
                 continue
+            
+            # Use effective breaker rating which factors in the 80% rule and temp derating
+            effective_rating = elem.effective_breaker_rating
             
             if elem.utilization_percent > threshold:
                 self.violations.append({
@@ -117,9 +120,28 @@ class PowerFlowSolver:
                     'current_a': round(elem.currents.a, 2),
                     'current_b': round(elem.currents.b, 2),
                     'current_c': round(elem.currents.c, 2),
+                    'current_n': round(elem.currents.neutral, 2),
                     'breaker_rating': elem.breaker_rating_a,
+                    'effective_rating': round(effective_rating, 2),
                     'message': f"{elem.name} overloaded: {elem.utilization_percent:.1f}% "
-                              f"(limit: {threshold:.0f}%, breaker: {elem.breaker_rating_a}A)"
+                              f"(limit: {threshold:.0f}%, effective rating: {effective_rating:.1f}A)"
+                })
+                
+            if elem.neutral_rating_a is not None and elem.currents.neutral > elem.neutral_rating_a:
+                self.violations.append({
+                    'element_id': elem.id,
+                    'element_name': elem.name,
+                    'element_type': elem.element_type.value,
+                    'type': 'NEUTRAL_OVERLOAD',
+                    'severity': 'CRITICAL',
+                    'value': round(elem.currents.neutral, 2),
+                    'threshold': elem.neutral_rating_a,
+                    'current_a': round(elem.currents.a, 2),
+                    'current_b': round(elem.currents.b, 2),
+                    'current_c': round(elem.currents.c, 2),
+                    'current_n': round(elem.currents.neutral, 2),
+                    'message': f"{elem.name} neutral overloaded: {elem.currents.neutral:.1f}A "
+                              f"(limit: {elem.neutral_rating_a:.1f}A)"
                 })
             
             if (elem.phase_config.value.startswith('3PH') and 
@@ -138,8 +160,9 @@ class PowerFlowSolver:
                         'current_a': round(elem.currents.a, 2),
                         'current_b': round(elem.currents.b, 2),
                         'current_c': round(elem.currents.c, 2),
+                        'current_n': round(elem.currents.neutral, 2),
                         'message': f"{elem.name} phase imbalance: {imb:.1f}% "
-                                  f"(threshold: {imb_threshold:.0f}%)"
+                                  f"(threshold: {imb_threshold:.0f}%, Neutral: {elem.currents.neutral:.1f}A)"
                     })
             
             if isinstance(elem, UPS):
@@ -190,8 +213,11 @@ class PowerFlowSolver:
                 'current_a': round(elem.currents.a, 2),
                 'current_b': round(elem.currents.b, 2),
                 'current_c': round(elem.currents.c, 2),
+                'current_n': round(elem.currents.neutral, 2),
                 'max_current': round(elem.max_phase_current, 2),
                 'breaker_rating': elem.breaker_rating_a,
+                'effective_rating': round(elem.effective_breaker_rating, 2),
+                'neutral_rating': elem.neutral_rating_a,
                 'utilization_percent': round(elem.utilization_percent, 2),
                 'imbalance_percent': round(elem.phase_imbalance_percent, 2),
                 'headroom_kw': round(elem.available_headroom_kw, 2),

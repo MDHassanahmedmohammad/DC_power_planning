@@ -14,6 +14,7 @@ from models.electrical import (
     ElectricalTopology, Scenario, LoadGrowthProfile
 )
 from engine.power_flow import PowerFlowSolver, DegradedModeSimulator
+from engine.time_series_solver import TimeSeriesSolver
 from data.sample_generator import create_sample_topology, create_test_scenarios
 
 # Global state (in-memory storage)
@@ -261,6 +262,47 @@ async def run_all_degraded_scenarios(topology_id: str):
         "scenarios_run": len(results),
         "results": results
     }
+
+
+@app.post("/api/simulate/{topology_id}/time-series")
+async def run_time_series_simulation(
+    topology_id: str,
+    scenario_id: Optional[str] = None,
+    continuous_steps_threshold: int = 3
+):
+    """
+    Run a time-series (multi-step) simulation.
+
+    A THERMAL_OVERLOAD event is raised for an element only when it exceeds
+    its constraint threshold for more than `continuous_steps_threshold`
+    consecutive steps (mirrors the NEC continuous-load rule for 3+ hours).
+
+    The scenario must have `duration_steps` > 1 and either per-load
+    `time_series_profile` lists or per-rack profiles in
+    `rack_time_series_profile`.
+    """
+    if topology_id not in state.topologies:
+        raise HTTPException(status_code=404, detail="Topology not found")
+
+    topology = state.topologies[topology_id]
+    scenario = state.scenarios.get(scenario_id) if scenario_id else None
+
+    if scenario is None:
+        # Default: 24-step baseline with no growth
+        from models.electrical import LoadGrowthProfile
+        scenario = Scenario(
+            id="ts_baseline",
+            name="Time-Series Baseline (24 hours)",
+            growth_profile=LoadGrowthProfile(mode='uniform', uniform_growth_percent=0),
+            duration_steps=24,
+        )
+
+    ts_solver = TimeSeriesSolver(
+        topology,
+        continuous_steps_threshold=continuous_steps_threshold
+    )
+    result = ts_solver.solve(scenario)
+    return result
 
 # ============================================================================
 # EXPORT ENDPOINTS

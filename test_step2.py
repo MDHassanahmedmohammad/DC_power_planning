@@ -78,6 +78,58 @@ try:
             print(f"    - {v['message']}")
     
     print("\n" + "=" * 60)
+    print("TEST 4: SYNTHETIC EXTREME IMBALANCE")
+    print("=" * 60)
+    
+    from models.electrical import Scenario, Rack, ITLoad, PhaseConfig
+    
+    # Create extreme imbalanced topology
+    topo_imb = topology.deep_copy()
+    imba_scen = Scenario(id="extreme_imb", name="Perfect Imbalance")
+    
+    # Overload Phase A on an RPP to trigger neutral violation
+    rpp_test = topo_imb.elements.get("rpp_a1")
+    if rpp_test:
+        rpp_test.neutral_rating_a = 20.0 # Set artificial neutral limit on RPP to be very low
+    
+    # Re-create rack to force properly calculate loads and clear cached currents
+    rack_imb = Rack(
+        id="rack_ai_01",
+        name="AI-Training-Rack-01",
+        element_type=topo_imb.elements["rack_ai_01"].element_type,
+        parent_id="rpp_a1",
+        voltage_ll=208,
+        breaker_rating_a=200,
+        it_loads=[ITLoad(name="Heavy A", kw=60.0, phase='A')]
+    )
+    topo_imb.elements["rack_ai_01"] = rack_imb
+    
+    solver_imb = PowerFlowSolver(topo_imb)
+    result_imb = solver_imb.solve(imba_scen)
+    
+    # Debug print RPP currents
+    rpp_test_after = topo_imb.elements.get("rpp_a1")
+    if rpp_test_after:
+        print(f"DEBUG rpp_a1 currents: A={rpp_test_after.currents.a:.2f}, B={rpp_test_after.currents.b:.2f}, C={rpp_test_after.currents.c:.2f}, N={rpp_test_after.currents.neutral:.2f}")
+    
+    print(f"Total elements: {result_imb['summary']['total_elements']}")
+    print(f"Critical violations: {result_imb['summary']['critical_violations']}")
+    print(f"Warnings: {result_imb['summary']['warnings_count']}")
+    
+    found_neutral = False
+    if result_imb['violations']:
+        print(f"\n❌ VIOLATIONS (Looking for Neutral):")
+        for v in result_imb['violations']:
+            print(f"   {v['message']}")
+            if v['type'] == 'NEUTRAL_OVERLOAD':
+                found_neutral = True
+                
+    if found_neutral:
+        print("✅ SUCCESS: Neutral Overload was correctly caught by the engine!")
+    else:
+        print("❌ FAIL: Neutral Overload was not detected.")
+
+    print("\n" + "=" * 60)
     print("STEP 2 COMPLETE: All tests passed!")
     print("=" * 60)
     
