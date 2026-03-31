@@ -4,11 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import {
     Upload, FileJson, File, CheckCircle2, XCircle, AlertCircle,
     ChevronRight, Zap, Database, Activity, ShieldCheck,
-    BarChart2, Shield, Layers, Network, TrendingUp, Clock, AlertTriangle
+    BarChart2, Shield, Layers, Network, TrendingUp, Clock, AlertTriangle,
+    Cpu, Server, Building2, Globe, Radio
 } from 'lucide-react';
 import { DcComponent, ValidationReport, DataQualityScore } from '../lib/types';
 import { mockComponents, demoCSV, demoJSON } from '../data/mockData';
 import { validateTopology, assessDataQuality } from '../lib/validationEngine';
+import { generateTopology, getPresetInfo, type TopologyPreset } from '../lib/realisticGenerator';
 
 // ── helpers ───────────────────────────────────────────────────────────
 
@@ -55,6 +57,14 @@ function downloadBlob(content: string, filename: string, mime: string) {
 
 interface Props { onDataLoaded: (c: DcComponent[]) => void; }
 
+const PRESET_ICONS: Record<TopologyPreset, React.ReactNode> = {
+    ai_heavy: <Cpu size={16} />,
+    mixed_modern: <Server size={16} />,
+    legacy_colo: <Building2 size={16} />,
+    hyperscale: <Globe size={16} />,
+    edge_dc: <Radio size={16} />,
+};
+
 export default function UploadPage({ onDataLoaded }: Props) {
     const nav = useNavigate();
     const fileRef = useRef<HTMLInputElement>(null);
@@ -64,6 +74,7 @@ export default function UploadPage({ onDataLoaded }: Props) {
     const [validation, setValidation] = useState<ValidationReport | null>(null);
     const [dataQuality, setDataQuality] = useState<DataQualityScore | null>(null);
     const [error, setError] = useState('');
+    const [activePreset, setActivePreset] = useState<TopologyPreset | null>(null);
 
     async function processFile(file: File) {
         setError('');
@@ -86,6 +97,7 @@ export default function UploadPage({ onDataLoaded }: Props) {
 
     async function handleDemo() {
         setFileName('dc_realistic.json');
+        setActivePreset(null);
         try {
             const resp = await fetch('/dc_realistic.json');
             let data: DcComponent[] = await resp.json();
@@ -98,6 +110,25 @@ export default function UploadPage({ onDataLoaded }: Props) {
             onDataLoaded(data);
         } catch {
             setError('Failed to load demo dataset.');
+        }
+    }
+
+    function handlePreset(presetId: TopologyPreset) {
+        setError('');
+        setActivePreset(presetId);
+        const info = getPresetInfo().find(p => p.id === presetId)!;
+        setFileName(`Generated: ${info.label} (${info.rackCount} racks)`);
+        try {
+            let data = generateTopology(presetId, Date.now());
+            data = enrichComponents(data);
+            const vr = validateTopology(data);
+            const dq = assessDataQuality(data);
+            setComponents(data);
+            setValidation(vr);
+            setDataQuality(dq);
+            onDataLoaded(data);
+        } catch (e) {
+            setError('Failed to generate topology. ' + (e instanceof Error ? e.message : ''));
         }
     }
 
@@ -203,6 +234,27 @@ export default function UploadPage({ onDataLoaded }: Props) {
                     <button className="up-quick-btn" onClick={() => downloadBlob(demoJSON, 'template.json', 'application/json')}>
                         <FileJson size={14} /> JSON Template
                     </button>
+                </div>
+
+                {/* ── Topology Presets ─────────────────────────────────── */}
+                <div className="up-presets">
+                    <p className="up-presets-label">Generate Realistic Topology</p>
+                    <div className="up-presets-grid">
+                        {getPresetInfo().map(p => (
+                            <button
+                                key={p.id}
+                                className={`up-preset-btn ${activePreset === p.id ? 'up-preset-btn--active' : ''}`}
+                                onClick={() => handlePreset(p.id)}
+                            >
+                                <div className="up-preset-icon">{PRESET_ICONS[p.id]}</div>
+                                <div className="up-preset-info">
+                                    <span className="up-preset-name">{p.label}</span>
+                                    <span className="up-preset-desc">{p.description}</span>
+                                </div>
+                                <span className="up-preset-badge">{p.rackCount} racks</span>
+                            </button>
+                        ))}
+                    </div>
                 </div>
 
                 {error && (

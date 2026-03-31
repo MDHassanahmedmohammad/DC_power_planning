@@ -40,6 +40,10 @@ class PhaseCurrents(BaseModel):
     a: float = 0.0
     b: float = 0.0
     c: float = 0.0
+    # Total Harmonic Distortion of current (%), default per IEEE 519 typical
+    thd_percent: float = 10.0
+    # Displacement power factor (0.0–1.0)
+    power_factor: float = 0.95
     
     @property
     def max(self) -> float:
@@ -50,17 +54,61 @@ class PhaseCurrents(BaseModel):
         return (self.a + self.b + self.c) / 3 if any([self.a, self.b, self.c]) else 0.0
 
     @property
-    def neutral(self) -> float:
-        return math.sqrt(
-            self.a**2 + self.b**2 + self.c**2 - 
-            (self.a * self.b) - (self.b * self.c) - (self.c * self.a)
+    def fundamental_neutral(self) -> float:
+        """Fundamental-frequency neutral current from phase unbalance.
+        In a balanced 3-phase wye system, I_N = 0.
+        Ref: IEEE Std 141 (Red Book), Section 3.8 — unbalanced loads."""
+        val = (
+            self.a**2 + self.b**2 + self.c**2
+            - self.a * self.b - self.b * self.c - self.c * self.a
         )
+        return math.sqrt(max(0.0, val))
+
+    @property
+    def neutral(self) -> float:
+        """Harmonic-aware neutral current (RMS).
+        
+        3rd harmonic (triplen) currents are zero-sequence and ADD in the
+        neutral instead of cancelling.  Conservative estimate: 60% of total
+        THD is 3rd harmonic, based on EPRI measurements of switch-mode PSU
+        loads (EPRI TR-107335).
+        
+        I_triplen = (THD% / 100) × 0.60 × I_phase  (per phase, additive)
+        I_neutral = sqrt( I_fundamental_N² + I_triplen_total² )
+        """
+        i_fund = self.fundamental_neutral
+        # 3rd-harmonic fraction — 60% of THD is 3rd per EPRI field data
+        h3_frac = 0.60
+        i_3rd_a = self.a * (self.thd_percent / 100) * h3_frac
+        i_3rd_b = self.b * (self.thd_percent / 100) * h3_frac
+        i_3rd_c = self.c * (self.thd_percent / 100) * h3_frac
+        # Triplen currents are in-phase → algebraic sum, not RMS sum
+        i_triplen = i_3rd_a + i_3rd_b + i_3rd_c
+        return math.sqrt(i_fund**2 + i_triplen**2)
+
+    @property
+    def k_factor(self) -> float:
+        """Transformer K-factor for harmonic derating.
+        K = 1 + (THD/100)² × (1/PF²)
+        K=1 standard, K≥4 requires harmonic-rated transformer.
+        Ref: IEEE C57.110 — Transformer derating for harmonic loads."""
+        pf = max(self.power_factor, 0.01)  # guard against div-by-zero
+        return 1.0 + (self.thd_percent / 100)**2 * (1.0 / pf**2)
+
+    @property
+    def neutral_overload_risk(self) -> bool:
+        """True when neutral current exceeds max phase current.
+        Under heavy triplen harmonics the neutral can exceed any single
+        phase — a common failure mode in 4-wire wye systems."""
+        return self.neutral > 1.0 * self.max if self.max > 0 else False
     
     def __add__(self, other: 'PhaseCurrents') -> 'PhaseCurrents':
         return PhaseCurrents(
             a=self.a + other.a,
             b=self.b + other.b,
-            c=self.c + other.c
+            c=self.c + other.c,
+            thd_percent=max(self.thd_percent, other.thd_percent),
+            power_factor=min(self.power_factor, other.power_factor),
         )
 
 
