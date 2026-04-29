@@ -313,3 +313,29 @@ export interface ScenarioResult {
     vDropViolations: number;
     imbalanceCount: number;
 }
+
+// ── Uncertainty & Sensitivity (§2) ────────────────────────────────────
+export interface UncertaintyResult {
+    best: ScenarioResult;
+    nominal: ScenarioResult;
+    worst: ScenarioResult;
+    sensitivityCurve: SensitivityPoint[];
+    confidenceBands: ConfidenceBand[];
+    summary: string;
+}
+
+export interface SensitivityPoint {
+    loadVariationPct: number;     // e.g. -20, -10, 0, +10, +20
+    peakUtilization: number;
+    bottleneckCount: number;
+    criticalCount: number;
+    approvalStatus: ApprovalStatus;
+}
+
+export interface ConfidenceBand {
+    metric: string;
+    best: number;
+    nominal: number;
+    worst: number;
+    unit: string;
+}

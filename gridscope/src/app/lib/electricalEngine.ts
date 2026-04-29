@@ -108,15 +108,20 @@ export function propagatePhaseCurrents(components: DcComponent[]): DcComponent[]
             }
         }
 
-        // Aggregate children's phase currents
+        // Aggregate children's phase currents with voltage transformation
         if (node.childIds && node.childIds.length > 0) {
             let sumA = 0, sumB = 0, sumC = 0;
+            const parentV = node.voltageV || 208;
             for (const cid of node.childIds) {
                 const child = map.get(cid);
                 if (child?.phaseCurrents) {
-                    sumA += child.phaseCurrents.a;
-                    sumB += child.phaseCurrents.b;
-                    sumC += child.phaseCurrents.c;
+                    // Scale current by voltage ratio when crossing voltage boundaries
+                    // I_parent = I_child × (V_child / V_parent) — conservation of power
+                    const childV = child.voltageV || 208;
+                    const ratio = childV !== parentV ? childV / parentV : 1.0;
+                    sumA += child.phaseCurrents.a * ratio;
+                    sumB += child.phaseCurrents.b * ratio;
+                    sumC += child.phaseCurrents.c * ratio;
                 }
             }
             node.phaseCurrents = {
@@ -325,6 +330,10 @@ export function calculateVoltageDropImproved(
 function getCableAmpacity(gaugeMM2: number, material?: 'Cu' | 'Al'): number {
     const factor = material === 'Al' ? 0.78 : 1.0;
     // Approximate NEC 310.16 for copper at 75°C
+    // Added parallel run approximations for huge DC components
+    if (gaugeMM2 >= 1000) return Math.round(2400 * factor);
+    if (gaugeMM2 >= 500) return Math.round(1200 * factor);
+    if (gaugeMM2 >= 300) return Math.round(750 * factor);
     if (gaugeMM2 >= 240) return Math.round(630 * factor);
     if (gaugeMM2 >= 150) return Math.round(475 * factor);
     if (gaugeMM2 >= 95) return Math.round(360 * factor);

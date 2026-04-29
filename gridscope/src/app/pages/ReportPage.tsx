@@ -1,18 +1,20 @@
-// src/app/pages/ReportPage.tsx — V2 Report with compare mode + structured mitigations + approval stamp
+// src/app/pages/ReportPage.tsx — V3 with Uncertainty Summary + Validation + Improved Compare
 import { useState, useMemo } from 'react';
 import {
     FileText, BarChart3, AlertOctagon, AlertTriangle, CheckCircle2,
     Download, Printer, TrendingUp, DollarSign, Zap, Activity, Shield,
-    GitCompare, XCircle
+    GitCompare, XCircle, Eye, Gauge, ShieldCheck
 } from 'lucide-react';
 import {
     DcComponent, ScenarioResult, APPROVAL_LABELS, APPROVAL_COLORS,
-    Bottleneck, MitigationAction
+    Bottleneck, MitigationAction, UncertaintyResult,
 } from '../lib/types';
 import { getLoadColor, getRiskLevel, getMitigationRecommendation, formatKW } from '../lib/utils';
 import { BUILT_IN_SCENARIOS, runScenario } from '../lib/scenarioEngine';
 import { DEFAULT_POLICY } from '../lib/policyConfig';
 import { estimateExpansionCost, formatUSD } from '../lib/costEngine';
+import { runUncertaintyAnalysis } from '../lib/uncertaintyEngine';
+import { validateTopology, assessDataQuality } from '../lib/validationEngine';
 
 interface Props { components: DcComponent[]; }
 
@@ -30,6 +32,16 @@ export default function ReportPage({ components }: Props) {
     const sorted = useMemo(() =>
         [...baseline.components].sort((a, b) => b.utilizationPct - a.utilizationPct), [baseline]);
 
+    // Uncertainty for baseline
+    const uncertainty = useMemo(() =>
+        runUncertaintyAnalysis(components, BUILT_IN_SCENARIOS[0], DEFAULT_POLICY),
+        [components]
+    );
+
+    // Validation & quality
+    const validation = useMemo(() => validateTopology(components), [components]);
+    const quality = useMemo(() => assessDataQuality(components), [components]);
+
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
@@ -45,7 +57,7 @@ export default function ReportPage({ components }: Props) {
         const blob = new Blob([header + rows], { type: 'text/csv' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `voltsight_report_${now.toISOString().slice(0, 10)}.csv`;
+        a.download = `gridscope_report_${now.toISOString().slice(0, 10)}.csv`;
         a.click();
     }
 
@@ -91,6 +103,61 @@ export default function ReportPage({ components }: Props) {
                             {baseline.imbalanceCount > 0 && ` ${baseline.imbalanceCount} component(s) exhibit phase imbalance.`}
                             {' '}Status: {APPROVAL_LABELS[status]}.
                         </p>
+                    </div>
+                </div>
+
+                {/* ── Uncertainty Summary ─────────────────────────── */}
+                <div className="rpt-uncert-card">
+                    <div className="rpt-uncert-header">
+                        <Eye size={13} />
+                        <span>Uncertainty Analysis</span>
+                    </div>
+                    <p className="rpt-uncert-text">{uncertainty.summary}</p>
+                    <div className="rpt-uncert-cases">
+                        {(['best', 'nominal', 'worst'] as const).map(c => {
+                            const r = uncertainty[c];
+                            const color = APPROVAL_COLORS[r.approvalStatus];
+                            return (
+                                <div key={c} className="rpt-uncert-case">
+                                    <span className="rpt-uncert-case-label">{c}</span>
+                                    <span className="rpt-uncert-case-status" style={{ color }}>
+                                        {APPROVAL_LABELS[r.approvalStatus]}
+                                    </span>
+                                    <span className="rpt-uncert-case-val" style={{ color: getLoadColor(r.peakUtilization) }}>
+                                        {r.peakUtilization.toFixed(0)}%
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* ── Validation Status ───────────────────────────── */}
+                <div className="rpt-validation">
+                    <div className="rpt-validation-header">
+                        <ShieldCheck size={13} />
+                        <span>Data Validation</span>
+                        <span className="rpt-validation-badge" style={{
+                            background: quality.overall === 'high' ? 'rgba(34,197,94,0.12)' :
+                                quality.overall === 'medium' ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.12)',
+                            color: quality.overall === 'high' ? '#22c55e' :
+                                quality.overall === 'medium' ? '#f59e0b' : '#ef4444',
+                        }}>
+                            {quality.overall.toUpperCase()} ({quality.score}%)
+                        </span>
+                    </div>
+                    <div className="rpt-validation-checks">
+                        {quality.factors.slice(0, 4).map((factor: { name: string; score: number; detail: string }, i: number) => (
+                            <div key={i} className="rpt-validation-check">
+                                <span style={{ color: factor.score >= 80 ? '#22c55e' : factor.score >= 50 ? '#f59e0b' : '#ef4444' }}>
+                                    {factor.score >= 80 ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />}
+                                </span>
+                                <span className="rpt-validation-check-name">{factor.name} ({factor.score}%)</span>
+                            </div>
+                        ))}
+                        {validation.issues.length > 0 && (
+                            <span className="rpt-validation-more">{validation.issues.length} validation issue(s) found</span>
+                        )}
                     </div>
                 </div>
 
@@ -202,7 +269,7 @@ export default function ReportPage({ components }: Props) {
                         </table>
                     </div>
                 ) : (
-                    /* ── Compare Mode (§16) ────────────────────────────── */
+                    /* ── Compare Mode ────────────────────────────────── */
                     <div className="rpt-compare">
                         <table className="rpt-table">
                             <thead>

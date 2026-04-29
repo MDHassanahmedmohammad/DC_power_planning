@@ -1,23 +1,48 @@
-// src/app/pages/SimulationPage.tsx — V2 Scenario Engine with bottleneck ranking + approval status
+// src/app/pages/SimulationPage.tsx — V3 with Uncertainty Analysis + Sensitivity Curve
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ChevronRight, AlertTriangle, Activity, Shield, AlertOctagon,
     Cpu, DollarSign, Power, Zap, CheckCircle2, XCircle, Clock,
-    TrendingUp, ChevronDown
+    TrendingUp, ChevronDown, BarChart3, Eye, Gauge
 } from 'lucide-react';
 import {
     DcComponent, ScenarioDefinition, ScenarioResult, Bottleneck, MitigationAction,
-    APPROVAL_LABELS, APPROVAL_COLORS, ApprovalStatus
+    APPROVAL_LABELS, APPROVAL_COLORS, ApprovalStatus, UncertaintyResult, ConfidenceBand,
 } from '../lib/types';
 import { getLoadColor, formatKW } from '../lib/utils';
 import { BUILT_IN_SCENARIOS, runScenario } from '../lib/scenarioEngine';
 import { DEFAULT_POLICY } from '../lib/policyConfig';
 import { estimateExpansionCost, formatUSD } from '../lib/costEngine';
+import { runUncertaintyAnalysis } from '../lib/uncertaintyEngine';
 
 interface Props { components: DcComponent[]; onScenarioChange: (c: DcComponent[]) => void; }
 
-type SectionTab = 'bottlenecks' | 'mitigations' | 'cost';
+type SectionTab = 'bottlenecks' | 'mitigations' | 'cost' | 'uncertainty';
+
+const SCENARIO_ICONS: Record<string, React.ReactNode> = {
+    baseline: <Gauge size={13} />,
+    expansion_a: <TrendingUp size={13} />,
+    expansion_b: <TrendingUp size={13} />,
+    a_side_failure: <XCircle size={13} />,
+    b_side_failure: <XCircle size={13} />,
+    degraded_ups: <AlertTriangle size={13} />,
+    peak_load: <Zap size={13} />,
+    worst_imbalance: <Activity size={13} />,
+    pdu_outage: <Power size={13} />,
+};
+
+const SCENARIO_CATEGORIES: Record<string, string> = {
+    baseline: 'Normal',
+    expansion_a: 'Expansion',
+    expansion_b: 'Expansion',
+    a_side_failure: 'Failure',
+    b_side_failure: 'Failure',
+    degraded_ups: 'Failure',
+    peak_load: 'Stress',
+    worst_imbalance: 'Stress',
+    pdu_outage: 'Failure',
+};
 
 export default function SimulationPage({ components, onScenarioChange }: Props) {
     const nav = useNavigate();
@@ -32,6 +57,12 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
 
     const result: ScenarioResult = useMemo(
         () => runScenario(components, scenario, DEFAULT_POLICY),
+        [components, scenario]
+    );
+
+    // ── Uncertainty analysis ──────────────────────────────────
+    const uncertainty: UncertaintyResult = useMemo(
+        () => runUncertaintyAnalysis(components, scenario, DEFAULT_POLICY),
         [components, scenario]
     );
 
@@ -55,6 +86,9 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
     const approvalColor = APPROVAL_COLORS[result.approvalStatus];
     const approvalLabel = APPROVAL_LABELS[result.approvalStatus];
 
+    // Limiting component (first bottleneck)
+    const limiting = result.bottlenecks[0] ?? null;
+
     return (
         <div className="sim-page">
 
@@ -62,7 +96,7 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
             <div className="sim-left">
                 <div className="sim-header">
                     <h1 className="sim-title">Scenario Analysis</h1>
-                    <p className="sim-subtitle">6 scenario types · automated bottleneck ranking</p>
+                    <p className="sim-subtitle">{BUILT_IN_SCENARIOS.length} scenarios · uncertainty modeling · bottleneck ranking</p>
                 </div>
 
                 {/* ── Approval Status Stamp ────────────────────────────── */}
@@ -80,16 +114,43 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
                     </div>
                 </div>
 
+                {/* ── Limiting Component Callout ───────────────────────── */}
+                {limiting && (
+                    <div className="sim-limiting">
+                        <div className="sim-limiting-top">
+                            <AlertOctagon size={12} />
+                            <span className="sim-limiting-label">First Limiting Component</span>
+                        </div>
+                        <p className="sim-limiting-name">{limiting.componentName}</p>
+                        <p className="sim-limiting-detail">{limiting.description}</p>
+                        <div className="sim-limiting-meta">
+                            <span className="sim-limiting-tag" style={{
+                                background: limiting.severity === 'critical' ? 'rgba(239,68,68,0.12)' : 'rgba(245,158,11,0.12)',
+                                color: limiting.severity === 'critical' ? '#ef4444' : '#f59e0b',
+                            }}>{limiting.severity}</span>
+                            <span className="sim-limiting-conf">{limiting.confidence} confidence</span>
+                        </div>
+                    </div>
+                )}
+
                 {/* ── Scenario Selector ────────────────────────────────── */}
                 <div className="sim-scenarios">
-                    {BUILT_IN_SCENARIOS.map(s => (
-                        <button key={s.id}
-                            className={`sim-tab ${s.id === activeScenarioId ? 'sim-tab--active' : ''}`}
-                            onClick={() => setActiveScenarioId(s.id)}>
-                            <span className="sim-tab-label">{s.label}</span>
-                            <span className="sim-tab-desc">{s.description}</span>
-                        </button>
-                    ))}
+                    {BUILT_IN_SCENARIOS.map(s => {
+                        const cat = SCENARIO_CATEGORIES[s.id] ?? 'Other';
+                        const catColor = cat === 'Normal' ? '#22c55e' : cat === 'Expansion' ? '#38bdf8' : cat === 'Failure' ? '#ef4444' : '#f97316';
+                        return (
+                            <button key={s.id}
+                                className={`sim-tab ${s.id === activeScenarioId ? 'sim-tab--active' : ''}`}
+                                onClick={() => setActiveScenarioId(s.id)}>
+                                <div className="sim-tab-top">
+                                    <span className="sim-tab-icon">{SCENARIO_ICONS[s.id]}</span>
+                                    <span className="sim-tab-label">{s.label}</span>
+                                    <span className="sim-tab-cat" style={{ color: catColor }}>{cat}</span>
+                                </div>
+                                <span className="sim-tab-desc">{s.description}</span>
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {/* ── KPI Tiles ────────────────────────────────────────── */}
@@ -139,6 +200,10 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
                             onClick={() => setSectionTab('mitigations')}>
                             <Shield size={12} /> Mitigations ({result.mitigations.length})
                         </button>
+                        <button className={`sim-stab ${sectionTab === 'uncertainty' ? 'sim-stab--on' : ''}`}
+                            onClick={() => setSectionTab('uncertainty')}>
+                            <BarChart3 size={12} /> Uncertainty
+                        </button>
                         {costEstimate && (
                             <button className={`sim-stab ${sectionTab === 'cost' ? 'sim-stab--on' : ''}`}
                                 onClick={() => setSectionTab('cost')}>
@@ -161,6 +226,77 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
                         result.mitigations.length === 0
                             ? <EmptyState icon={<CheckCircle2 size={32} />} text="No mitigations needed" sub="System is within operating limits" />
                             : result.mitigations.map((m, i) => <MitigationRow key={i} m={m} />)
+                    )}
+
+                    {/* ── Uncertainty Tab ──────────────────────────────── */}
+                    {sectionTab === 'uncertainty' && (
+                        <div className="sim-uncertainty-panel">
+                            {/* Summary */}
+                            <div className="sim-uncert-summary">
+                                <Eye size={14} />
+                                <p>{uncertainty.summary}</p>
+                            </div>
+
+                            {/* Confidence Bands */}
+                            <div className="sim-uncert-section">
+                                <p className="sim-uncert-heading">Confidence Bands (±15% Load Variation)</p>
+                                <div className="sim-uncert-bands">
+                                    {uncertainty.confidenceBands.map((band, i) => (
+                                        <div key={i} className="sim-uncert-band">
+                                            <span className="sim-uncert-metric">{band.metric}</span>
+                                            <div className="sim-uncert-range">
+                                                <span className="sim-uncert-best">{typeof band.best === 'number' && band.best % 1 !== 0 ? band.best.toFixed(1) : band.best}</span>
+                                                <span className="sim-uncert-arrow">→</span>
+                                                <span className="sim-uncert-nominal">{typeof band.nominal === 'number' && band.nominal % 1 !== 0 ? band.nominal.toFixed(1) : band.nominal}</span>
+                                                <span className="sim-uncert-arrow">→</span>
+                                                <span className="sim-uncert-worst">{typeof band.worst === 'number' && band.worst % 1 !== 0 ? band.worst.toFixed(1) : band.worst}</span>
+                                            </div>
+                                            {band.unit && <span className="sim-uncert-unit">{band.unit}</span>}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Sensitivity Curve (visual bar chart) */}
+                            <div className="sim-uncert-section">
+                                <p className="sim-uncert-heading">Margin Sensitivity Curve</p>
+                                <div className="sim-sensitivity-chart">
+                                    {uncertainty.sensitivityCurve.map((pt, i) => {
+                                        const barColor = pt.approvalStatus === 'safe' ? '#22c55e' :
+                                            pt.approvalStatus === 'conditional' ? '#f59e0b' :
+                                                pt.approvalStatus === 'field_validation' ? '#f97316' : '#ef4444';
+                                        return (
+                                            <div key={i} className="sim-sensitivity-point">
+                                                <div className="sim-sensitivity-bar-wrap">
+                                                    <div className="sim-sensitivity-bar" style={{
+                                                        height: `${Math.min(pt.peakUtilization, 100)}%`,
+                                                        background: barColor,
+                                                    }} />
+                                                </div>
+                                                <span className="sim-sensitivity-pct">{pt.peakUtilization.toFixed(0)}%</span>
+                                                <span className="sim-sensitivity-label">{pt.loadVariationPct > 0 ? '+' : ''}{pt.loadVariationPct.toFixed(0)}%</span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <div className="sim-sensitivity-legend">
+                                    <span style={{ color: '#22c55e' }}>● Safe</span>
+                                    <span style={{ color: '#f59e0b' }}>● Conditional</span>
+                                    <span style={{ color: '#f97316' }}>● Validation</span>
+                                    <span style={{ color: '#ef4444' }}>● Not Approved</span>
+                                </div>
+                            </div>
+
+                            {/* Three-case comparison */}
+                            <div className="sim-uncert-section">
+                                <p className="sim-uncert-heading">Scenario Status Comparison</p>
+                                <div className="sim-uncert-cases">
+                                    <CaseCard label="Best Case" result={uncertainty.best} />
+                                    <CaseCard label="Nominal" result={uncertainty.nominal} />
+                                    <CaseCard label="Worst Case" result={uncertainty.worst} />
+                                </div>
+                            </div>
+                        </div>
                     )}
 
                     {/* ── Cost Tab ─────────────────────────────────────── */}
@@ -203,6 +339,22 @@ export default function SimulationPage({ components, onScenarioChange }: Props) 
 }
 
 // ── Sub-components ──────────────────────────────────────────────────
+
+function CaseCard({ label, result }: { label: string; result: ScenarioResult }) {
+    const approvalColor = APPROVAL_COLORS[result.approvalStatus];
+    return (
+        <div className="sim-case-card">
+            <p className="sim-case-label">{label}</p>
+            <p className="sim-case-status" style={{ color: approvalColor }}>
+                {APPROVAL_LABELS[result.approvalStatus]}
+            </p>
+            <div className="sim-case-stats">
+                <span>Peak: <strong style={{ color: getLoadColor(result.peakUtilization) }}>{result.peakUtilization.toFixed(1)}%</strong></span>
+                <span>Crit: <strong style={{ color: result.criticalCount > 0 ? '#ef4444' : '#22c55e' }}>{result.criticalCount}</strong></span>
+            </div>
+        </div>
+    );
+}
 
 function BottleneckRow({ b }: { b: Bottleneck }) {
     const sevColor = b.severity === 'critical' ? '#ef4444' : '#f59e0b';

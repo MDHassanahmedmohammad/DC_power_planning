@@ -45,6 +45,21 @@ export const BUILT_IN_SCENARIOS: ScenarioDefinition[] = [
         description: 'One UPS module offline for maintenance',
         params: { upsModulesDown: 1 },
     },
+    {
+        id: 'peak_load', type: 'sensitivity', label: 'Peak Load Stress',
+        description: '+25% load surge with degraded PF (0.88)',
+        params: { loadGrowthPct: 25, degradedPF: 0.88 },
+    },
+    {
+        id: 'worst_imbalance', type: 'sensitivity', label: 'Worst Imbalance',
+        description: 'Maximum phase imbalance + 15% load growth',
+        params: { loadGrowthPct: 15 },
+    },
+    {
+        id: 'pdu_outage', type: 'expansion', label: 'PDU Partial Outage',
+        description: 'Simulated PDU maintenance — redistributed load',
+        params: { increaseLoadPct: 30 },
+    },
 ];
 
 // ═══════════════════════════════════════════════════════════════════════
