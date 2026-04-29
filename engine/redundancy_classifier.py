@@ -119,10 +119,16 @@ class RedundancyClassifier:
             tier = 3
             note = f"N+1 redundancy. Utilization {util:.1f}%."
         elif has_redundant_path:
-            # Non-UPS component with dual power paths
-            status = "FULLY_REDUNDANT"
-            tier = 3
-            note = f"Dual power path available. Utilization {util:.1f}%."
+            # Non-UPS component — only truly redundant if on DUAL bus
+            from models.electrical import BusAssignment
+            if elem.bus_assignment == BusAssignment.DUAL:
+                status = "FULLY_REDUNDANT"
+                tier = 3
+                note = f"Dual power path available. Utilization {util:.1f}%."
+            else:
+                status = "SINGLE_POINT_OF_FAILURE"
+                tier = 1
+                note = f"Single bus assignment ({elem.bus_assignment.value}). No redundant path for this component."
         else:
             status = "DEGRADED"
             tier = 2

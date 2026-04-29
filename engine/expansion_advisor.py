@@ -111,12 +111,13 @@ class CapacityExpansionAdvisor:
 
         Contingency uses STS transfer multiplier of 1.25×.
         """
-        # First solve to populate currents
-        solver = PowerFlowSolver(self.topology.deep_copy())
+        # First solve to populate currents on a working copy
+        working_topo = self.topology.deep_copy()
+        solver = PowerFlowSolver(working_topo)
         solver.solve()
 
         report = []
-        for elem in self.topology.elements.values():
+        for elem in working_topo.elements.values():
             if elem.element_type != ElementType.RPP:
                 continue
 
@@ -126,10 +127,10 @@ class CapacityExpansionAdvisor:
 
             # Average current per existing rack child
             rack_children = [
-                self.topology.elements[cid]
+                working_topo.elements[cid]
                 for cid in elem.children_ids
-                if cid in self.topology.elements
-                and isinstance(self.topology.elements[cid], Rack)
+                if cid in working_topo.elements
+                and isinstance(working_topo.elements[cid], Rack)
             ]
             avg_rack_current = (
                 max_phase_a / len(rack_children)

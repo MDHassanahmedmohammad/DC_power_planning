@@ -277,15 +277,15 @@ class Rack(ElectricalNode):
 
         for load in self.it_loads:
             if load.bus_assignment == BusAssignment.DUAL and load.dual_cord_split is not None:
-                effective_kw = load.kw
+                effective_kw = load.kw * load.dual_cord_split
             else:
                 effective_kw = load.kw
                 
             kva = self.calculate_apparent_power(effective_kw, load_percent)
             
             if self.phase_config == PhaseConfig.THREE_PHASE and load.phase == '3PH':
-                # Convert kVA to current
-                current_per_phase = (kva * 1000) / (math.sqrt(3) * self.voltage_ll) / 3
+                # I = S / (√3 × V_LL) already gives per-phase current
+                current_per_phase = (kva * 1000) / (math.sqrt(3) * self.voltage_ll)
                 currents.a += current_per_phase
                 currents.b += current_per_phase
                 currents.c += current_per_phase
@@ -365,7 +365,6 @@ class ElectricalTopology(BaseModel):
     
     def deep_copy(self) -> 'ElectricalTopology':
         # Using parse_obj loses polymorphism (Rack -> ElectricalNode)
-        data = self.dict()
         new_topo = ElectricalTopology(
             id=self.id,
             name=self.name,

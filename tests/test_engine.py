@@ -158,3 +158,87 @@ class TestRedundancyClassifier:
             ]
             assert len(neutral_violations) > 0, \
                 "Should detect neutral overload with extreme imbalance + low limit"
+
+
+class TestNumericalCorrectness:
+    """Regression tests for numerical correctness of the engine."""
+
+    def test_vd_factor_three_phase(self, sample_topology):
+        """3-phase VD should use factor=1 (one-way), not factor=2."""
+        from engine.power_flow import VoltageDropAnalyzer
+        vda = VoltageDropAnalyzer(sample_topology)
+        # Directly test _calc_segment_vd with three_phase=True vs False
+        vd_3ph = vda._calc_segment_vd(
+            current_a=100, cable_mm2=53.5, run_length_ft=100,
+            pf=0.95, voltage_ln=277.0, three_phase=True,
+        )
+        vd_1ph = vda._calc_segment_vd(
+            current_a=100, cable_mm2=53.5, run_length_ft=100,
+            pf=0.95, voltage_ln=277.0, three_phase=False,
+        )
+        assert abs(vd_1ph - 2 * vd_3ph) < 0.01, (
+            f"Single-phase VD ({vd_1ph:.3f}%) should be 2× three-phase VD ({vd_3ph:.3f}%)"
+        )
+
+    def test_voltage_ratio_scaling(self):
+        """Current should scale by V_child/V_parent when propagating upward."""
+        from models.electrical import (
+            ElectricalTopology, ElectricalNode, Rack, ITLoad,
+            ElementType, PhaseCurrents
+        )
+        # Build a minimal 2-level topology: PDU (480V) -> Rack (208V)
+        pdu = ElectricalNode(
+            id="pdu1", name="PDU-1",
+            element_type=ElementType.PDU,
+            voltage_ll=480.0,
+            breaker_rating_a=400,
+            children_ids=["rack1"],
+        )
+        rack = Rack(
+            id="rack1", name="Rack-1",
+            parent_id="pdu1",
+            voltage_ll=208.0,
+            breaker_rating_a=60,
+            it_loads=[ITLoad(name="S1", kw=10.0, phase='A')],
+        )
+        topo = ElectricalTopology(
+            id="test", name="Test", root_id="pdu1",
+            elements={"pdu1": pdu, "rack1": rack},
+        )
+        solver = PowerFlowSolver(topo)
+        solver.solve()
+
+        # PDU current should be rack current × (208/480)
+        v_ratio = 208.0 / 480.0
+        expected_pdu_a = rack.currents.a * v_ratio
+        assert abs(pdu.currents.a - expected_pdu_a) < 0.5, (
+            f"PDU current {pdu.currents.a:.1f}A should be rack {rack.currents.a:.1f}A × "
+            f"{v_ratio:.3f} = {expected_pdu_a:.1f}A"
+        )
+
+    def test_is_overloaded_matches_violations(self, sample_topology):
+        """is_overloaded in results should be derived from violations, not independent."""
+        solver = PowerFlowSolver(sample_topology)
+        result = solver.solve()
+        violation_ids = {v['element_id'] for v in result['violations']}
+        for elem_data in result['elements']:
+            if elem_data['is_overloaded']:
+                assert elem_data['id'] in violation_ids, (
+                    f"{elem_data['name']} is_overloaded=True but not in violations"
+                )
+
+    def test_violations_imply_overloaded(self, sample_topology):
+        """Every OVERLOAD violation should correspond to is_overloaded=True in elements."""
+        solver = PowerFlowSolver(sample_topology)
+        result = solver.solve()
+        overload_violation_ids = {
+            v['element_id'] for v in result['violations']
+            if v.get('type') == 'OVERLOAD'
+        }
+        elem_map = {e['id']: e for e in result['elements']}
+        for vid in overload_violation_ids:
+            if vid in elem_map:
+                assert elem_map[vid]['is_overloaded'], (
+                    f"{elem_map[vid]['name']} has OVERLOAD violation but is_overloaded=False"
+                )
+

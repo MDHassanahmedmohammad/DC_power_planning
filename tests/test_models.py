@@ -4,7 +4,7 @@ import math
 from models.electrical import (
     ElectricalNode, Rack, UPS, ElectricalTopology,
     PhaseCurrents, ITLoad, Scenario, LoadGrowthProfile,
-    ElementType, BusAssignment, UPSConfig
+    ElementType, BusAssignment, UPSConfig, PhaseConfig
 )
 
 
@@ -131,3 +131,96 @@ class TestScenario:
         )
         mult = scenario.apply_growth_to_rack(rack)
         assert mult == 1.5, "50% growth should give 1.5× multiplier"
+
+
+class TestNumericalCorrectness:
+    """Regression tests validating absolute current values against first-principles formulas."""
+
+    def test_three_phase_current_formula(self):
+        """I = S / (√3 × V_LL) should give per-phase current directly (no extra /3)."""
+        rack = Rack(
+            id="r_3ph", name="3PH Rack",
+            voltage_ll=208.0,
+            breaker_rating_a=100,
+            phase_config=PhaseConfig.THREE_PHASE,
+            it_loads=[ITLoad(name="GPU", kw=10.0, phase='3PH')],
+        )
+        rack.distribute_load_to_phases()
+        # Expected: I = S / (√3 × 208)
+        # At high load PF ≈ 0.99, kVA ≈ 10/0.99 ≈ 10.101
+        kva = rack.calculate_apparent_power(10.0, 80.0)  # use same PF logic
+        expected = (kva * 1000) / (math.sqrt(3) * 208.0)
+        assert abs(rack.currents.a - expected) < 2.0, (
+            f"3PH current should be ~{expected:.1f}A, got {rack.currents.a:.1f}A"
+        )
+
+    def test_single_phase_current_formula(self):
+        """Single-phase: I = S / V_LN where V_LN = V_LL / √3."""
+        rack = Rack(
+            id="r_1ph", name="1PH Rack",
+            voltage_ll=208.0,
+            breaker_rating_a=100,
+            it_loads=[ITLoad(name="Server", kw=5.0, phase='A')],
+        )
+        rack.distribute_load_to_phases()
+        v_ln = 208.0 / math.sqrt(3)
+        kva = rack.calculate_apparent_power(5.0, 80.0)
+        expected = (kva * 1000) / v_ln
+        assert abs(rack.currents.a - expected) < 5.0, (
+            f"1PH current should be ~{expected:.1f}A, got {rack.currents.a:.1f}A"
+        )
+
+    def test_3ph_vs_3x1ph_equivalence(self):
+        """A 30 kW 3PH load ≈ 3 × 10 kW single-phase loads (same total power)."""
+        rack_3ph = Rack(
+            id="eq_3ph", name="3PH",
+            voltage_ll=208.0,
+            breaker_rating_a=200,
+            phase_config=PhaseConfig.THREE_PHASE,
+            it_loads=[ITLoad(name="Big", kw=30.0, phase='3PH')],
+        )
+        rack_1ph = Rack(
+            id="eq_1ph", name="3x1PH",
+            voltage_ll=208.0,
+            breaker_rating_a=200,
+            phase_config=PhaseConfig.THREE_PHASE,
+            it_loads=[
+                ITLoad(name="A", kw=10.0, phase='A'),
+                ITLoad(name="B", kw=10.0, phase='B'),
+                ITLoad(name="C", kw=10.0, phase='C'),
+            ],
+        )
+        rack_3ph.distribute_load_to_phases()
+        rack_1ph.distribute_load_to_phases()
+        # Total apparent power drawn from source should be comparable
+        total_3ph = rack_3ph.currents.a + rack_3ph.currents.b + rack_3ph.currents.c
+        total_1ph = rack_1ph.currents.a + rack_1ph.currents.b + rack_1ph.currents.c
+        ratio = total_3ph / total_1ph if total_1ph > 0 else 999
+        assert 0.8 < ratio < 1.2, (
+            f"3PH vs 3×1PH total current ratio should be ~1.0, got {ratio:.2f}"
+        )
+
+    def test_dual_cord_split(self):
+        """Dual-corded load should apply split fraction to effective kW."""
+        rack = Rack(
+            id="r_dual", name="Dual Cord Rack",
+            voltage_ll=208.0,
+            breaker_rating_a=100,
+            it_loads=[
+                ITLoad(name="Dual", kw=10.0, phase='A',
+                       bus_assignment=BusAssignment.DUAL, dual_cord_split=0.5),
+            ],
+        )
+        rack.distribute_load_to_phases()
+        # With split=0.5, effective kW = 5.0
+        v_ln = 208.0 / math.sqrt(3)
+        kva_full = rack.calculate_apparent_power(10.0, 80.0)
+        kva_half = rack.calculate_apparent_power(5.0, 80.0)
+        expected_full = (kva_full * 1000) / v_ln
+        expected_half = (kva_half * 1000) / v_ln
+        # Current should be closer to half than to full
+        assert rack.currents.a < expected_full * 0.8, (
+            f"Dual-cord current {rack.currents.a:.1f}A should be well below "
+            f"full-load {expected_full:.1f}A"
+        )
+

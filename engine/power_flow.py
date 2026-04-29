@@ -155,14 +155,17 @@ class VoltageDropAnalyzer:
         run_length_ft: float,
         pf: float = 0.95,
         voltage_ln: float = 120.0,
+        three_phase: bool = False,
     ) -> float:
         """
-        VD% = (2 × I × R_per_ft × L × PF) / V_nominal × 100
+        VD% = (factor × I × R_per_ft × L × PF) / V_nominal × 100
+        factor = 1 for 3-phase (return via other phases), 2 for single-phase (round-trip)
         R_per_ft from NEC Table 9 (mΩ/ft → Ω/ft)
         """
         spec = self._find_cable_by_mm2(cable_mm2)
         r_ohms_per_ft = spec['mohm_per_ft'] / 1000
-        vd_volts = 2 * current_a * r_ohms_per_ft * run_length_ft * pf
+        factor = 1 if three_phase else 2
+        vd_volts = factor * current_a * r_ohms_per_ft * run_length_ft * pf
         return (vd_volts / voltage_ln) * 100 if voltage_ln > 0 else 0
 
     def _find_cable_by_mm2(self, mm2: float) -> Dict:
@@ -259,7 +262,17 @@ class PowerFlowSolver:
                 for child_id in parent_to_children.get(parent_id, []):
                     child = topology.elements.get(child_id)
                     if child and child.is_active:
-                        new_currents = new_currents + child.currents
+                        # Scale current by voltage ratio for conservation of power
+                        # I_parent = I_child × (V_child / V_parent)
+                        v_ratio = child.voltage_ll / parent.voltage_ll if parent.voltage_ll > 0 else 1.0
+                        scaled = PhaseCurrents(
+                            a=child.currents.a * v_ratio,
+                            b=child.currents.b * v_ratio,
+                            c=child.currents.c * v_ratio,
+                            thd_percent=child.currents.thd_percent,
+                            power_factor=child.currents.power_factor,
+                        )
+                        new_currents = new_currents + scaled
 
                 if (new_currents.a != parent.currents.a or
                     new_currents.b != parent.currents.b or
@@ -399,7 +412,7 @@ class PowerFlowSolver:
                 'utilization_percent': round(elem.utilization_percent, 2),
                 'imbalance_percent': round(elem.phase_imbalance_percent, 2),
                 'headroom_kw': round(elem.available_headroom_kw, 2),
-                'is_overloaded': elem.is_overloaded,
+                'is_overloaded': elem.id in {v['element_id'] for v in self.violations},
                 'constraint_threshold': elem.constraint_threshold * 100,
                 # Harmonic data (Improvement 3)
                 'thd_percent': elem.currents.thd_percent,
@@ -565,12 +578,23 @@ class DegradedModeSimulator:
         recharge_notes = []
         for uid in receiving_ups_ids:
             ups = transient_topo.ups_systems.get(uid)
+            ups_elem = transient_topo.elements.get(uid)
             if ups:
                 recharge_kw = ups.rated_kw * recharge_adder_pct
                 recharge_notes.append({
                     'ups_id': uid,
                     'recharge_kw': round(recharge_kw, 1),
                 })
+                # Actually apply recharge current to UPS element
+                if ups_elem and ups_elem.is_active:
+                    recharge_current = (recharge_kw * 1000) / (SQRT3 * ups_elem.voltage_ll) if ups_elem.voltage_ll > 0 else 0
+                    ups_elem.currents = PhaseCurrents(
+                        a=ups_elem.currents.a + recharge_current,
+                        b=ups_elem.currents.b + recharge_current,
+                        c=ups_elem.currents.c + recharge_current,
+                        thd_percent=ups_elem.currents.thd_percent,
+                        power_factor=ups_elem.currents.power_factor,
+                    )
 
         # Re-check constraints with transient currents
         transient_solver2 = PowerFlowSolver(transient_topo)
